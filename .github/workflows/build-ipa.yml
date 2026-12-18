@@ -1,0 +1,36 @@
+name: Build Portable Tactician IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project zip
+        run: |
+          if [ -f "PortableTactician-iOS-IPA-Project.zip" ]; then
+            rm -rf src_project
+            unzip -qo PortableTactician-iOS-IPA-Project.zip -d src_project
+          else
+            echo "Please upload PortableTactician-iOS-IPA-Project.zip to the repo root."
+            exit 1
+          fi
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build unsigned IPA
+        working-directory: src_project
+        run: |
+          xcodegen generate
+          xcodebuild -project PortableTactician.xcodeproj -scheme PortableTactician -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PortableTactician.app Payload/
+          zip -qry ../PortableTactician-0.0.97-unsigned.ipa Payload
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PortableTactician-0.0.97-unsigned-ipa
+          path: PortableTactician-0.0.97-unsigned.ipa

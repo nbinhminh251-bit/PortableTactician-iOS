@@ -17,6 +17,9 @@ jobs:
           import re
           s = open("raw_game.html", encoding="utf-8").read()
           s = re.sub(r"\s*<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js[^>]*></script>\s*", "\n", s, flags=re.I|re.S)
+          old = "if(value===\x27astartes\x27||(victoryCode&&value===victoryCode))"
+          assert old in s, "adminLogin not found"
+          s = s.replace(old, "if(value.toLowerCase()===\x27admin\x27)", 1)
           open("PortableTactician/Resources/www/index.html", "w", encoding="utf-8").write(s)
           print("Saved index.html:", len(s), "chars")
           '

@@ -9,26 +9,242 @@ jobs:
   build-ipa:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Unpack project zip
+      - name: Download game HTML
         run: |
-          if [ -f "PortableTactician-iOS-IPA-Project.zip" ]; then
-            rm -rf src_project
-            unzip -qo PortableTactician-iOS-IPA-Project.zip -d src_project
-          else
-            echo "Please upload PortableTactician-iOS-IPA-Project.zip to the repo root."
-            exit 1
-          fi
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Build unsigned IPA
-        working-directory: src_project
+          mkdir -p PortableTactician/Resources/www PortableTactician/Assets.xcassets/AppIcon.appiconset
+          curl -fSL -A "Mozilla/5.0" "https://portable-tactician-0-0-86-download-bn7zre-preview.freebuff.site/download" -o raw_game.html
+          python3 -c '
+          import re
+          s = open("raw_game.html", encoding="utf-8").read()
+          s = re.sub(r"\s*<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js[^>]*></script>\s*", "\n", s, flags=re.I|re.S)
+          open("PortableTactician/Resources/www/index.html", "w", encoding="utf-8").write(s)
+          print("Saved index.html:", len(s), "chars")
+          '
+
+      - name: Generate iOS project files and icon
         run: |
+          cat << 'EOF' > PortableTactician/AppDelegate.swift
+          import UIKit
+
+          @main
+          class AppDelegate: UIResponder, UIApplicationDelegate {
+              var window: UIWindow?
+              func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+                  let w = UIWindow(frame: UIScreen.main.bounds)
+                  w.backgroundColor = UIColor(red: 20/255, green: 26/255, blue: 22/255, alpha: 1)
+                  w.rootViewController = GameViewController()
+                  w.makeKeyAndVisible()
+                  window = w
+                  application.isIdleTimerDisabled = true
+                  return true
+              }
+          }
+          EOF
+
+          cat << 'EOF' > PortableTactician/GameViewController.swift
+          import UIKit
+          import WebKit
+
+          final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+              private var webView: WKWebView!
+              private var activeDownloadURL: URL?
+              private let bg = UIColor(red: 20/255, green: 26/255, blue: 22/255, alpha: 1)
+
+              override var prefersStatusBarHidden: Bool { true }
+              override var prefersHomeIndicatorAutoHidden: Bool { true }
+              override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [.bottom] }
+
+              override func viewDidLoad() {
+                  super.viewDidLoad()
+                  view.backgroundColor = bg
+                  let cfg = WKWebViewConfiguration()
+                  cfg.allowsInlineMediaPlayback = true
+                  cfg.mediaTypesRequiringUserActionForPlayback = []
+                  cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+                  cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+                  let wv = WKWebView(frame: .zero, configuration: cfg)
+                  wv.translatesAutoresizingMaskIntoConstraints = false
+                  wv.navigationDelegate = self
+                  wv.uiDelegate = self
+                  wv.isOpaque = false
+                  wv.backgroundColor = bg
+                  wv.scrollView.backgroundColor = bg
+                  wv.scrollView.bounces = false
+                  wv.scrollView.isScrollEnabled = false
+                  wv.scrollView.contentInsetAdjustmentBehavior = .never
+                  wv.scrollView.showsVerticalScrollIndicator = false
+                  wv.scrollView.showsHorizontalScrollIndicator = false
+                  wv.allowsBackForwardNavigationGestures = false
+                  view.addSubview(wv)
+                  NSLayoutConstraint.activate([
+                      wv.topAnchor.constraint(equalTo: view.topAnchor),
+                      wv.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                      wv.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                      wv.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                  ])
+                  webView = wv
+                  if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
+                      wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                  }
+              }
+
+              func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                  if action.shouldPerformDownload { decisionHandler(.download); return }
+                  guard let url = action.request.url else { decisionHandler(.allow); return }
+                  if url.scheme == "http" || url.scheme == "https" {
+                      UIApplication.shared.open(url)
+                      decisionHandler(.cancel)
+                      return
+                  }
+                  decisionHandler(.allow)
+              }
+
+              func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+                  download.delegate = self
+              }
+
+              func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+                  let dest = FileManager.default.temporaryDirectory.appendingPathComponent(suggestedFilename.isEmpty ? "portable-tactician-export.json" : suggestedFilename)
+                  try? FileManager.default.removeItem(at: dest)
+                  activeDownloadURL = dest
+                  completionHandler(dest)
+              }
+
+              func downloadDidFinish(_ download: WKDownload) {
+                  guard let url = activeDownloadURL else { return }
+                  DispatchQueue.main.async {
+                      let ac = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                      ac.popoverPresentationController?.sourceView = self.view
+                      ac.popoverPresentationController?.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)
+                      self.present(ac, animated: true)
+                  }
+              }
+
+              func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+                  let a = UIAlertController(title: "Portable Tactician", message: message, preferredStyle: .alert)
+                  a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+                  present(a, animated: true)
+              }
+
+              func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+                  let a = UIAlertController(title: "Portable Tactician", message: message, preferredStyle: .alert)
+                  a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+                  a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+                  present(a, animated: true)
+              }
+
+              func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+                  let a = UIAlertController(title: "Portable Tactician", message: prompt, preferredStyle: .alert)
+                  a.addTextField { $0.text = defaultText }
+                  a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
+                  a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
+                  present(a, animated: true)
+              }
+          }
+          EOF
+
+          cat << 'EOF' > PortableTactician/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleDevelopmentRegion</key><string>$(DEVELOPMENT_LANGUAGE)</string>
+            <key>CFBundleDisplayName</key><string>Portable Tactician</string>
+            <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+            <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.0.97</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+            <key>UILaunchScreen</key><dict/>
+            <key>UIRequiresFullScreen</key><true/>
+            <key>UIStatusBarHidden</key><true/>
+            <key>UIViewControllerBasedStatusBarAppearance</key><true/>
+            <key>UISupportedInterfaceOrientations</key>
+            <array>
+              <string>UIInterfaceOrientationPortrait</string>
+              <string>UIInterfaceOrientationLandscapeLeft</string>
+              <string>UIInterfaceOrientationLandscapeRight</string>
+            </array>
+            <key>UISupportedInterfaceOrientations~ipad</key>
+            <array>
+              <string>UIInterfaceOrientationPortrait</string>
+              <string>UIInterfaceOrientationPortraitUpsideDown</string>
+              <string>UIInterfaceOrientationLandscapeLeft</string>
+              <string>UIInterfaceOrientationLandscapeRight</string>
+            </array>
+          </dict></plist>
+          EOF
+
+          python3 -c '
+          import json
+          open("PortableTactician/Assets.xcassets/Contents.json", "w").write(json.dumps({"info":{"author":"xcode","version":1}}))
+          open("PortableTactician/Assets.xcassets/AppIcon.appiconset/Contents.json", "w").write(json.dumps({"images":[{"filename":"AppIcon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}))
+          '
+
+          python3 -c '
+          from PIL import Image, ImageDraw
+          s = 1024; cx = cy = 512
+          im = Image.new("RGB", (s, s), (16, 23, 19))
+          d = ImageDraw.Draw(im)
+          for p in range(64, s, 64):
+              d.line([(p, 0), (p, s)], fill=(28, 56, 40), width=2)
+              d.line([(0, p), (s, p)], fill=(28, 56, 40), width=2)
+          d.ellipse((140, 140, s-140, s-140), outline=(72, 168, 108), width=10)
+          d.ellipse((280, 280, s-280, s-280), outline=(44, 104, 68), width=6)
+          d.line([(cx, 80), (cx, 250)], fill=(72, 168, 108), width=10)
+          d.line([(cx, s-250), (cx, s-80)], fill=(72, 168, 108), width=10)
+          d.line([(80, cy), (250, cy)], fill=(72, 168, 108), width=10)
+          d.line([(s-250, cy), (s-80, cy)], fill=(72, 168, 108), width=10)
+          gold = (224, 186, 98)
+          d.polygon([(cx, 290), (cx+150, 355), (cx+126, 565), (cx, 690), (cx-126, 565), (cx-150, 355)], fill=(22, 34, 27), outline=gold)
+          d.polygon([(cx, 375), (cx+88, 525), (cx+40, 525), (cx, 455), (cx-40, 525), (cx-88, 525)], fill=gold)
+          d.ellipse((cx-28, 545, cx+28, 601), fill=(116, 232, 148))
+          im.save("PortableTactician/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png")
+          ' || true
+
+          cat << 'EOF' > project.yml
+          name: PortableTactician
+          options:
+            deploymentTarget:
+              iOS: "15.0"
+          targets:
+            PortableTactician:
+              type: application
+              platform: iOS
+              sources:
+                - path: PortableTactician
+                  excludes: ["Info.plist", "Resources/www", "Resources/www/**"]
+                - path: PortableTactician/Resources/www
+                  buildPhase: resources
+                  type: folder
+              settings:
+                base:
+                  INFOPLIST_FILE: PortableTactician/Info.plist
+                  PRODUCT_BUNDLE_IDENTIFIER: com.portabletactician.game
+                  PRODUCT_NAME: PortableTactician
+                  MARKETING_VERSION: "0.0.97"
+                  CURRENT_PROJECT_VERSION: "1"
+                  SWIFT_VERSION: "5.0"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                  ENABLE_BITCODE: NO
+                  CODE_SIGNING_ALLOWED: NO
+                  CODE_SIGNING_REQUIRED: NO
+                  CODE_SIGN_IDENTITY: ""
+          EOF
+
+      - name: Install XcodeGen and build IPA
+        run: |
+          brew install xcodegen
           xcodegen generate
           xcodebuild -project PortableTactician.xcodeproj -scheme PortableTactician -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PortableTactician.app Payload/
-          zip -qry ../PortableTactician-0.0.97-unsigned.ipa Payload
+          zip -qry PortableTactician-0.0.97-unsigned.ipa Payload
+
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:

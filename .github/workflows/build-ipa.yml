@@ -128,7 +128,8 @@ jobs:
           rep("if(aiTick>=aiDoctrine[difficulty].cycle){aiTick=0;aiCycle()}", "if(aiTick>=aiDoctrine[difficulty].cycle){aiTick=0;if(!(admin.unlocked&&admin.freezeAI))aiCycle()}")
           rep("if(d.strat!==undefined){let i=+d.strat;if(!stratAvailable(p,i))return;", "if(d.strat!==undefined){let i=+d.strat;if(!stratAvailable(p,i))return;ptHaptic('medium');")
           rep("impactAudio('blast',t.x,t.y,true,'hq');", "impactAudio('blast',t.x,t.y,true,'hq');ptHaptic('heavy');")
-
+          rep('<div id="boot">', '<div id="boot" class="hidden" style="display:none!important">')
+          rep("if(box){box.classList.remove('hidden');", "if(false&&box){box.classList.remove('hidden');")
           open("PortableTactician/Resources/www/index.html", "w", encoding="utf-8").write(s)
           print("Patched index.html:", len(s), "chars")
           PYEOF

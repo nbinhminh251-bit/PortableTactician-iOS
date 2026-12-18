@@ -121,7 +121,7 @@ jobs:
               "$('sheettitle').textContent={recruit:'REQUISITION COMMAND',units:'SQUADS & VEHICLES',codex:'UNITS · FIELD GUIDE',reports:'WAR REPORTS',settings:'CAMPAIGN SETTINGS',admin:'ADMIN COMMAND',strats:'STRATAGEMS'}[m];",
               "$('sheettitle').textContent={recruit:ptT('REQUISITION COMMAND','CHIÊU MỘ QUÂN'),units:ptT('SQUADS & VEHICLES','ĐỘI HÌNH & CƠ GIỚI'),codex:ptT('UNITS · FIELD GUIDE','BÁCH KHOA ĐƠN VỊ'),reports:ptT('WAR REPORTS','BÁO CÁO CHIẾN SỰ'),settings:ptT('CAMPAIGN SETTINGS','CÀI ĐẶT CHIẾN DỊCH'),admin:ptT('ADMIN COMMAND','BẢNG QUẢN TRỊ'),strats:ptT('STRATAGEMS','CHIẾN THUẬT')}[m];ptHaptic('light');"
           )
-          rep("let damage=amount*armorPenalty*bikeResist*damageMultiplier(t,w)/(1+defense/25);", "let damage=amount*armorPenalty*bikeResist*damageMultiplier(t,w)/(1+defense/25);if(t.o!==p&&admin.unlocked&&admin.tripleDamage)damage*=3;")
+          s, _n = re.subn(r"(let damage=[^;]+damageMultiplier\(t,w\)/\(1\+defense/25\);)", r"\1if(t.o!==p&&admin.unlocked&&admin.tripleDamage)damage*=3;", s, count=1); assert _n == 1, "damage line not found"
           rep("function unitCapReached(o,k,includePending=true){let cap=unitCap(o,k);return cap>0&&cappedCount(o,k,includePending)>=cap}", "function unitCapReached(o,k,includePending=true){if(o===p&&admin.unlocked&&admin.noUnitCap)return false;let cap=unitCap(o,k);return cap>0&&cappedCount(o,k,includePending)>=cap}")
           rep("(d.hero&&heroExists(o))", "(d.hero&&heroExists(o)&&!(o===p&&admin.unlocked&&admin.noUnitCap))")
           rep("d.hero&&heroExists(o)?'Deployed'", "(d.hero&&heroExists(o)&&!(o===p&&admin.unlocked&&admin.noUnitCap))?'Deployed'")

@@ -9,20 +9,130 @@ jobs:
   build-ipa:
     runs-on: macos-latest
     steps:
-      - name: Download game HTML
+      - name: Download and patch game HTML
         run: |
           mkdir -p PortableTactician/Resources/www PortableTactician/Assets.xcassets/AppIcon.appiconset
           curl -fSL -A "Mozilla/5.0" "https://portable-tactician-0-0-86-download-bn7zre-preview.freebuff.site/download" -o raw_game.html
-          python3 -c '
+          cat << 'PYEOF' > patch_game.py
           import re
+
           s = open("raw_game.html", encoding="utf-8").read()
-          s = re.sub(r"\s*<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js[^>]*></script>\s*", "\n", s, flags=re.I|re.S)
-          old = "if(value===\x27astartes\x27||(victoryCode&&value===victoryCode))"
-          assert old in s, "adminLogin not found"
-          s = s.replace(old, "if(value.toLowerCase()===\x27admin\x27)", 1)
+          s = re.sub(r"\s*<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js[^>]*></script>\s*", "\n", s, flags=re.I | re.S)
+
+          def rep(old, new, count=1):
+              global s
+              assert old in s, "Missing pattern: " + old[:60]
+              s = s.replace(old, new, count)
+
+          rep('<button data-speed="4">4×</button>', '<button data-speed="4">4×</button><button data-speed="8">8×</button>')
+          s = s.replace("[1,2,4].includes", "[1,2,4,8].includes")
+
+          admin_old = "const admin={unlocked:false,points:false,health:false,noStratCooldown:false,noHeroCooldown:false};"
+          admin_new = (
+              "const admin={unlocked:false,points:false,health:false,noStratCooldown:false,noHeroCooldown:false,keepUnlocked:true,tripleDamage:false,noUnitCap:false,freezeAI:false};\n"
+              "let ptLang='vi',ptHapticsOn=true,ptLockLandscape=false;\n"
+              "try{ptLang=localStorage.getItem('pt-lang')||'vi';if(ptLang!=='en'&&ptLang!=='vi')ptLang='vi';ptHapticsOn=localStorage.getItem('pt-haptics')!=='0';ptLockLandscape=localStorage.getItem('pt-lock-landscape')==='1';}catch(e){}\n"
+              "try{const savedAdm=JSON.parse(localStorage.getItem('pt-admin-state-v1')||'null');if(savedAdm&&savedAdm.keepUnlocked&&savedAdm.unlocked){Object.assign(admin,savedAdm);}}catch(e){}\n"
+              "function ptSaveAdmin(){try{if(admin.keepUnlocked&&admin.unlocked)localStorage.setItem('pt-admin-state-v1',JSON.stringify(admin));else localStorage.removeItem('pt-admin-state-v1');}catch(e){}}\n"
+              "function ptHaptic(st){if(!ptHapticsOn)return;try{window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.haptics&&window.webkit.messageHandlers.haptics.postMessage(st||'light')}catch(e){}}\n"
+              "function ptApplyOrientation(){try{window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.orientation&&window.webkit.messageHandlers.orientation.postMessage(ptLockLandscape?'landscape':'auto')}catch(e){}}\n"
+              "function ptT(en,vi){return ptLang==='vi'?vi:en}\n"
+              "function ptAppSettingsPanel(){return '<b>'+ptT('iOS App & Language','Ứng dụng iOS & Ngôn ngữ')+'</b>"
+              "<div class=\"row adminrow\"><div><b>'+ptT('Language','Ngôn ngữ')+'</b><div class=\"muted\">'+ptT('Switch interface language anytime.','Chuyển đổi giao diện Tiếng Việt / English.')+'</div></div>"
+              "<div style=\"display:flex;gap:6px\"><button data-pt=\"lang-vi\" class=\"'+(ptLang==='vi'?'active':'')+'\">VI</button><button data-pt=\"lang-en\" class=\"'+(ptLang==='en'?'active':'')+'\">EN</button></div></div>"
+              "<div class=\"row adminrow\"><div><b>'+ptT('Lock landscape','Khóa xoay ngang')+'</b><div class=\"muted\">'+ptT('Keep screen locked horizontally during battles.','Giữ màn hình ngang cố định khi chơi.')+'</div></div>"
+              "<button data-pt=\"landscape\" class=\"'+(ptLockLandscape?'active':'')+'\">'+(ptLockLandscape?'ON':'OFF')+'</button></div>"
+              "<div class=\"row adminrow\"><div><b>'+ptT('Haptic feedback','Rung phản hồi')+'</b><div class=\"muted\">'+ptT('Vibrate on stratagems, blasts, and commands.','Rung nhẹ khi tung chiến thuật và nổ lớn.')+'</div></div>"
+              "<button data-pt=\"haptics\" class=\"'+(ptHapticsOn?'active':'')+'\">'+(ptHapticsOn?'ON':'OFF')+'</button></div>';}\n"
+              "function ptApplyLang(){"
+              "const navMap={recruit:['✚','Requisition','Chiêu mộ'],reports:['≡','War reports','Báo cáo'],settings:['⚙','Settings','Cài đặt'],admin:['🔒','Admin','Quản trị']};"
+              "for(let k of Object.keys(navMap)){let b=document.querySelector('[data-menu=\"'+k+'\"]');if(b)b.innerHTML='<b>'+navMap[k][0]+'</b>'+ptT(navMap[k][1],navMap[k][2]);}"
+              "let ub=document.querySelector('[data-menu=\"units\"]');if(ub&&ub.lastChild&&ub.lastChild.nodeType===3)ub.lastChild.textContent=ptT('Detachments','Đội hình');"
+              "let cb=document.querySelector('[data-menu=\"codex\"]');if(cb&&cb.lastChild&&cb.lastChild.nodeType===3)cb.lastChild.textContent=ptT('Units','Bách khoa');"
+              "let cl=$('close');if(cl)cl.textContent=ptT('✕ Close','✕ Đóng');"
+              "let rb=$('retreatButton');if(rb)rb.textContent=ptT('↶ Retreat','↶ Rút lui');"
+              "let sb=$('stratButton');if(sb)sb.innerHTML='<b>✦</b>'+ptT('Strat.','Chiến thuật');"
+              "let pl=$('play');if(pl&&!started)pl.textContent=ptT('▶ Start battle','▶ Bắt đầu');"
+              "}\n"
+              "setTimeout(()=>{ptApplyOrientation();ptApplyLang();},120);"
+          )
+          rep(admin_old, admin_new)
+
+          rep(
+              "if(value==='astartes'||(victoryCode&&value===victoryCode)){admin.unlocked=true;renderMenu()}",
+              "if(value.toLowerCase()==='admin'){admin.unlocked=true;ptSaveAdmin();ptHaptic('success');renderMenu()}"
+          )
+
+          i0 = s.index("function adminPanel(){")
+          end_tok = "Modifiers reset when a new campaign starts.</p>'}"
+          i1 = s.index(end_tok, i0) + len(end_tok)
+          new_panel = (
+              "function adminPanel(){"
+              "if(!admin.unlocked)return '<b>'+ptT('Restricted command access','Quyền quản trị (Cheat)')+'</b>"
+              "<p class=\"muted\">'+ptT('Enter admin code to unlock command modifiers.','Nhập mã quản trị để mở bảng cheat.')+'</p>"
+              "<form id=\"adminForm\"><input id=\"adminPassword\" type=\"password\" placeholder=\"'+ptT('Password','Nhập mã...')+'\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Admin password\" required>"
+              "<div id=\"adminStatus\" role=\"status\"></div>"
+              "<button type=\"submit\" style=\"width:100%\">'+ptT('Unlock admin panel','Mở khóa bảng Admin')+'</button></form>';"
+              "const row=(k,enT,viT,enD,viD)=>'<div class=\"row adminrow\"><div><b>'+ptT(enT,viT)+'</b><div class=\"muted\">'+ptT(enD,viD)+'</div></div><button data-admin=\"'+k+'\" aria-pressed=\"'+admin[k]+'\" class=\"'+(admin[k]?'active':'')+'\">'+(admin[k]?'ON':'OFF')+'</button></div>';"
+              "return '<b>'+ptT('Command privileges enabled','Đã mở khóa quyền Quản trị')+'</b>"
+              "<p class=\"muted\">'+ptT('All modifiers apply to the player faction only.','Mọi tùy chỉnh chỉ áp dụng cho phe của bạn.')+'</p>'"
+              "+row('points','Infinite points','Vô hạn điểm RP','Deploy without spending requisition.','Gọi quân không tốn điểm RP.')"
+              "+row('health','Infinite health','Bất tử (Vô hạn máu)','Invincible squads, vehicles and HQ.','Đội hình, xe tăng và HQ không thể bị hạ.')"
+              "+row('noStratCooldown','No stratagem cooldowns','Không hồi chiêu Chiến thuật','Use player stratagems repeatedly.','Dùng chiến thuật liên tục không cần chờ.')"
+              "+row('noHeroCooldown','No hero ability cooldowns','Không hồi chiêu Tướng','Use commanders abilities repeatedly.','Dùng kỹ năng Tướng liên tục.')"
+              "+row('tripleDamage','3× Player damage','Nhân 3 sát thương phe mình','Player units deal 3× damage to enemies & HQ.','Quân bạn gây gấp 3 lần sát thương lên địch & HQ.')"
+              "+row('noUnitCap','No unit & hero cap','Bỏ giới hạn quân & Tướng','Deploy unlimited squads, vehicles, and heroes.','Gọi không giới hạn số đội hình và Tướng cùng lúc.')"
+              "+row('freezeAI','Freeze enemy AI','Đóng băng AI địch','Stop enemy AI from recruiting or issuing orders.','Tạm ngừng AI địch mua quân và ra lệnh.')"
+              "+row('keepUnlocked','Keep unlocked across matches','Giữ mở khóa qua trận mới','Remember Admin unlock & cheats on restart.','Tự nhớ trạng thái Admin khi chơi trận mới.')"
+              "+'<div class=\"row adminrow\"><div><b>'+ptT('Blackstones','Đá Blackstone')+' ('+(impBarges.blackstones||0)+')</b><div class=\"muted\">'+ptT('Add +500 Blackstones for Battle Barge upgrades.','Cộng nhanh +500 Blackstone nâng cấp Battle Barge.')+'</div></div><button data-admin=\"addBlackstone\" class=\"active\">+500</button></div>"
+              "<button data-admin=\"lock\" style=\"width:100%;margin-top:12px\">'+ptT('Lock panel & disable cheats','Khóa bảng & tắt toàn bộ cheat')+'</button>';}"
+          )
+          s = s[:i0] + new_panel + s[i1:]
+
+          rep(
+              "admin.unlocked=admin.points=admin.health=admin.noStratCooldown=admin.noHeroCooldown=false;",
+              "if(!admin.keepUnlocked){admin.unlocked=admin.points=admin.health=admin.noStratCooldown=admin.noHeroCooldown=admin.tripleDamage=admin.noUnitCap=admin.freezeAI=false;ptSaveAdmin();}"
+          )
+
+          old_click = "if(d.admin){if(!admin.unlocked||menu!=='admin')return;if(d.admin==='lock'){admin.unlocked=admin.points=admin.health=admin.noStratCooldown=admin.noHeroCooldown=false}else if(d.admin==='noStratCooldown'){admin.noStratCooldown=!admin.noStratCooldown;if(admin.noStratCooldown)stratReady[p].fill(elapsed);log('Admin: player stratagem cooldowns '+(admin.noStratCooldown?'disabled.':'restored.'))}else if(d.admin==='noHeroCooldown'){admin.noHeroCooldown=!admin.noHeroCooldown;if(admin.noHeroCooldown)live(p).filter(u=>spec(u).hero).forEach(u=>u.heroReady=[elapsed,elapsed]);log('Admin: player hero ability cooldowns '+(admin.noHeroCooldown?'disabled.':'restored.'))}else if(d.admin==='points'){admin.points=!admin.points}else if(d.admin==='health'){admin.health=!admin.health;if(admin.health){bases[p].hp=bases[p].max;live(p).forEach(restoreModels)}}renderMenu();updateUI(true);return}"
+          new_click = (
+              "if(d.pt){"
+              "if(d.pt==='lang-vi'||d.pt==='lang-en'){ptLang=d.pt==='lang-vi'?'vi':'en';try{localStorage.setItem('pt-lang',ptLang)}catch(e){}ptApplyLang();openMenu(menu);openMenu(menu);ptHaptic('light');return}"
+              "if(d.pt==='landscape'){ptLockLandscape=!ptLockLandscape;try{localStorage.setItem('pt-lock-landscape',ptLockLandscape?'1':'0')}catch(e){}ptApplyOrientation();ptHaptic('light');renderMenu();return}"
+              "if(d.pt==='haptics'){ptHapticsOn=!ptHapticsOn;try{localStorage.setItem('pt-haptics',ptHapticsOn?'1':'0')}catch(e){}if(ptHapticsOn)ptHaptic('medium');renderMenu();return}"
+              "}"
+              "if(d.admin){if(!admin.unlocked||menu!=='admin')return;ptHaptic('light');"
+              "if(d.admin==='lock'){admin.unlocked=admin.points=admin.health=admin.noStratCooldown=admin.noHeroCooldown=admin.tripleDamage=admin.noUnitCap=admin.freezeAI=false;ptSaveAdmin()}"
+              "else if(d.admin==='addBlackstone'){impBarges.blackstones=(impBarges.blackstones||0)+500;impBargeSave();impBargeRefreshBtn();ptHaptic('success');log('Admin: +500 Blackstones (total '+impBarges.blackstones+').')}"
+              "else if(d.admin==='keepUnlocked'){admin.keepUnlocked=!admin.keepUnlocked;ptSaveAdmin()}"
+              "else if(d.admin==='tripleDamage'){admin.tripleDamage=!admin.tripleDamage;ptSaveAdmin();log('Admin: 3x player damage '+(admin.tripleDamage?'enabled.':'disabled.'))}"
+              "else if(d.admin==='noUnitCap'){admin.noUnitCap=!admin.noUnitCap;ptSaveAdmin();log('Admin: unit & hero cap '+(admin.noUnitCap?'disabled.':'restored.'))}"
+              "else if(d.admin==='freezeAI'){admin.freezeAI=!admin.freezeAI;ptSaveAdmin();log('Admin: enemy AI '+(admin.freezeAI?'frozen.':'resumed.'))}"
+              "else if(d.admin==='noStratCooldown'){admin.noStratCooldown=!admin.noStratCooldown;if(admin.noStratCooldown)stratReady[p].fill(elapsed);ptSaveAdmin();log('Admin: player stratagem cooldowns '+(admin.noStratCooldown?'disabled.':'restored.'))}"
+              "else if(d.admin==='noHeroCooldown'){admin.noHeroCooldown=!admin.noHeroCooldown;if(admin.noHeroCooldown)live(p).filter(u=>spec(u).hero).forEach(u=>u.heroReady=[elapsed,elapsed]);ptSaveAdmin();log('Admin: player hero ability cooldowns '+(admin.noHeroCooldown?'disabled.':'restored.'))}"
+              "else if(d.admin==='points'){admin.points=!admin.points;ptSaveAdmin()}"
+              "else if(d.admin==='health'){admin.health=!admin.health;if(admin.health){bases[p].hp=bases[p].max;live(p).forEach(restoreModels)}ptSaveAdmin()}"
+              "renderMenu();updateUI(true);return}"
+          )
+          rep(old_click, new_click)
+
+          rep("else if(menu==='settings'){el.innerHTML=savePanel()+difficultyPanel()+", "else if(menu==='settings'){el.innerHTML=ptAppSettingsPanel()+savePanel()+difficultyPanel()+")
+          rep(
+              "$('sheettitle').textContent={recruit:'REQUISITION COMMAND',units:'SQUADS & VEHICLES',codex:'UNITS · FIELD GUIDE',reports:'WAR REPORTS',settings:'CAMPAIGN SETTINGS',admin:'ADMIN COMMAND',strats:'STRATAGEMS'}[m];",
+              "$('sheettitle').textContent={recruit:ptT('REQUISITION COMMAND','CHIÊU MỘ QUÂN'),units:ptT('SQUADS & VEHICLES','ĐỘI HÌNH & CƠ GIỚI'),codex:ptT('UNITS · FIELD GUIDE','BÁCH KHOA ĐƠN VỊ'),reports:ptT('WAR REPORTS','BÁO CÁO CHIẾN SỰ'),settings:ptT('CAMPAIGN SETTINGS','CÀI ĐẶT CHIẾN DỊCH'),admin:ptT('ADMIN COMMAND','BẢNG QUẢN TRỊ'),strats:ptT('STRATAGEMS','CHIẾN THUẬT')}[m];ptHaptic('light');"
+          )
+          rep("let damage=amount*armorPenalty*bikeResist*damageMultiplier(t,w)/(1+defense/25);", "let damage=amount*armorPenalty*bikeResist*damageMultiplier(t,w)/(1+defense/25);if(t.o!==p&&admin.unlocked&&admin.tripleDamage)damage*=3;")
+          rep("function unitCapReached(o,k,includePending=true){let cap=unitCap(o,k);return cap>0&&cappedCount(o,k,includePending)>=cap}", "function unitCapReached(o,k,includePending=true){if(o===p&&admin.unlocked&&admin.noUnitCap)return false;let cap=unitCap(o,k);return cap>0&&cappedCount(o,k,includePending)>=cap}")
+          rep("(d.hero&&heroExists(o))", "(d.hero&&heroExists(o)&&!(o===p&&admin.unlocked&&admin.noUnitCap))")
+          rep("d.hero&&heroExists(o)?'Deployed'", "(d.hero&&heroExists(o)&&!(o===p&&admin.unlocked&&admin.noUnitCap))?'Deployed'")
+          rep("if(aiTick>=aiDoctrine[difficulty].cycle){aiTick=0;aiCycle()}", "if(aiTick>=aiDoctrine[difficulty].cycle){aiTick=0;if(!(admin.unlocked&&admin.freezeAI))aiCycle()}")
+          rep("if(d.strat!==undefined){let i=+d.strat;if(!stratAvailable(p,i))return;", "if(d.strat!==undefined){let i=+d.strat;if(!stratAvailable(p,i))return;ptHaptic('medium');")
+          rep("impactAudio('blast',t.x,t.y,true,'hq');", "impactAudio('blast',t.x,t.y,true,'hq');ptHaptic('heavy');")
+
           open("PortableTactician/Resources/www/index.html", "w", encoding="utf-8").write(s)
-          print("Saved index.html:", len(s), "chars")
-          '
+          print("Patched index.html:", len(s), "chars")
+          PYEOF
+          python3 patch_game.py
 
       - name: Generate iOS project files and icon
         run: |
@@ -41,6 +151,9 @@ jobs:
                   application.isIdleTimerDisabled = true
                   return true
               }
+              func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+                  window?.rootViewController?.supportedInterfaceOrientations ?? .allButUpsideDown
+              }
           }
           EOF
 
@@ -48,14 +161,18 @@ jobs:
           import UIKit
           import WebKit
 
-          final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+          final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
               private var webView: WKWebView!
               private var activeDownloadURL: URL?
+              private var isLandscapeLocked = UserDefaults.standard.bool(forKey: "pt_lock_landscape")
               private let bg = UIColor(red: 20/255, green: 26/255, blue: 22/255, alpha: 1)
 
               override var prefersStatusBarHidden: Bool { true }
               override var prefersHomeIndicatorAutoHidden: Bool { true }
               override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [.bottom] }
+              override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+                  isLandscapeLocked ? .landscape : .allButUpsideDown
+              }
 
               override func viewDidLoad() {
                   super.viewDidLoad()
@@ -65,6 +182,8 @@ jobs:
                   cfg.mediaTypesRequiringUserActionForPlayback = []
                   cfg.defaultWebpagePreferences.allowsContentJavaScript = true
                   cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+                  cfg.userContentController.add(self, name: "haptics")
+                  cfg.userContentController.add(self, name: "orientation")
                   let wv = WKWebView(frame: .zero, configuration: cfg)
                   wv.translatesAutoresizingMaskIntoConstraints = false
                   wv.navigationDelegate = self
@@ -88,6 +207,35 @@ jobs:
                   webView = wv
                   if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
                       wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                  }
+              }
+
+              func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+                  if message.name == "haptics" {
+                      let style = (message.body as? String) ?? "light"
+                      switch style {
+                      case "heavy": UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                      case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                      case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+                      case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                      default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                      }
+                  } else if message.name == "orientation" {
+                      let mode = (message.body as? String) ?? "auto"
+                      isLandscapeLocked = (mode == "landscape")
+                      UserDefaults.standard.set(isLandscapeLocked, forKey: "pt_lock_landscape")
+                      if #available(iOS 16.0, *) {
+                          setNeedsUpdateOfSupportedInterfaceOrientations()
+                          if let scene = view.window?.windowScene {
+                              let mask: UIInterfaceOrientationMask = isLandscapeLocked ? .landscape : .allButUpsideDown
+                              scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+                          }
+                      } else {
+                          if isLandscapeLocked {
+                              UIDevice.current.setValue(UIInterfaceOrientation.landscapeRight.rawValue, forKey: "orientation")
+                          }
+                          UIViewController.attemptRotationToDeviceOrientation()
+                      }
                   }
               }
 
@@ -158,7 +306,7 @@ jobs:
             <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>0.0.97</string>
-            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleVersion</key><string>2</string>
             <key>LSRequiresIPhoneOS</key><true/>
             <key>UIApplicationSupportsIndirectInputEvents</key><true/>
             <key>UILaunchScreen</key><dict/>
@@ -229,7 +377,7 @@ jobs:
                   PRODUCT_BUNDLE_IDENTIFIER: com.portabletactician.game
                   PRODUCT_NAME: PortableTactician
                   MARKETING_VERSION: "0.0.97"
-                  CURRENT_PROJECT_VERSION: "1"
+                  CURRENT_PROJECT_VERSION: "2"
                   SWIFT_VERSION: "5.0"
                   TARGETED_DEVICE_FAMILY: "1,2"
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
